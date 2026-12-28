@@ -1,0 +1,52 @@
+name: RAAYTI live staging audit
+on:
+  push:
+    branches: [main]
+    paths:
+      - live_audit.py
+      - .github/workflows/raayti-live.yml
+  workflow_dispatch:
+    inputs:
+      coverage:
+        description: "Viewport coverage (full = 15 sizes; read-only)"
+        type: choice
+        options: [smoke, full]
+        default: full
+permissions:
+  contents: read
+concurrency:
+  group: raayti-private-staging
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RAAYTI_REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Read-only staging audit and secure test login
+        env:
+          RAAYTI_TEST_PHONE: ${{ secrets.RAAYTI_TEST_PHONE }}
+          RAAYTI_TEST_OTP: ${{ secrets.RAAYTI_TEST_OTP }}
+          QA_COVERAGE: ${{ inputs.coverage || 'smoke' }}
+        run: |
+          set +x
+          umask 077
+          python live_audit.py --coverage "$QA_COVERAGE" --out "$RUNNER_TEMP/raayti-report.json"
+      - name: Upload sanitized structural report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raayti-live-audit
+          path: ${{ runner.temp }}/raayti-report.json
+          if-no-files-found: warn
+          retention-days: 7
